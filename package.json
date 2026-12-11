@@ -1,0 +1,16 @@
+{
+  "name": "closetly",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "start:local": "node scripts/start-local.mjs",
+    "build": "npm run build --prefix client",
+    "start": "npm start --prefix server",
+    "demo:setup": "node scripts/demo-setup.mjs",
+    "test": "npm test --prefix server",
+    "test:api": "npm run test:api --prefix server"
+  },
+  "devDependencies": { "concurrently": "^9.1.2" }
+}

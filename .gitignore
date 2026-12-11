@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+client/node_modules
+server/node_modules
+client/dist
+server/uploads/*
+!server/uploads/.gitkeep
+server/data/
+server/.test-cache/
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
