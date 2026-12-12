@@ -11,6 +11,7 @@ const clothingSchema = new mongoose.Schema({
   size: { type: String, trim: true, maxlength: 20 },
   season: { type: String, enum: ['Spring','Summer','Autumn','Winter','All season'], default: 'All season' },
   image: { type: String, default: '' },
+  imagePublicId: { type: String, default: '' },
   description: { type: String, trim: true, maxlength: 500 },
   isFavourite: { type: Boolean, default: false },
 

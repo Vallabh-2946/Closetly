@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { Clothing, Outfit, OutfitPlan, User } from './models.js';
-import { imageDataUrl } from './middleware.js';
+import { deleteStoredImage, storeImage } from './image-storage.js';
 import { isValidDateKey, normalizeEmail, pickClothingUpdates } from './validation.js';
 
 export const authController = {
@@ -79,28 +79,44 @@ export const clothingController = {
   },
 
   async create(req, res) {
-    const item = await Clothing.create({
-      ...req.body,
-      userId: req.userId,
-      image: imageDataUrl(req.file) || ''
-    });
+    const storedImage = await storeImage(req.file, req.userId);
+    let item;
+    try {
+      item = await Clothing.create({ ...req.body, userId: req.userId, ...storedImage });
+    } catch (error) {
+      if (storedImage.imagePublicId) await deleteStoredImage(storedImage.imagePublicId).catch(() => {});
+      throw error;
+    }
 
     res.status(201).json(item);
   },
 
   async update(req, res) {
     const updates = pickClothingUpdates(req.body);
+    const oldItem = req.file ? await Clothing.findOne({ _id: req.params.id, userId: req.userId }) : null;
+    if (req.file && !oldItem) return res.status(404).json({ message: 'Clothing item not found.' });
+    const storedImage = req.file ? await storeImage(req.file, req.userId) : null;
+    if (storedImage) Object.assign(updates, storedImage);
 
-    if (req.file) updates.image = imageDataUrl(req.file);
-
-    const item = await Clothing.findOneAndUpdate(
-      { _id: req.params.id, userId: req.userId },
-      updates,
-      { new: true, runValidators: true }
-    );
+    let item;
+    try {
+      item = await Clothing.findOneAndUpdate(
+        { _id: req.params.id, userId: req.userId },
+        updates,
+        { new: true, runValidators: true }
+      );
+    } catch (error) {
+      if (storedImage?.imagePublicId) await deleteStoredImage(storedImage.imagePublicId).catch(() => {});
+      throw error;
+    }
 
     if (!item) {
+      if (storedImage?.imagePublicId) await deleteStoredImage(storedImage.imagePublicId).catch(() => {});
       return res.status(404).json({ message: 'Clothing item not found.' });
+    }
+
+    if (oldItem?.imagePublicId && oldItem.imagePublicId !== item.imagePublicId) {
+      await deleteStoredImage(oldItem.imagePublicId).catch(error => console.error('Cloudinary cleanup failed after image replacement.'));
     }
 
     res.json(item);
@@ -115,6 +131,8 @@ export const clothingController = {
     if (!item) {
       return res.status(404).json({ message: 'Clothing item not found.' });
     }
+
+    if (item.imagePublicId) await deleteStoredImage(item.imagePublicId).catch(() => {});
 
     await Outfit.updateMany(
       { userId: req.userId },
@@ -411,12 +429,26 @@ export const demoController = {
 
 export const healthController = (_req, res) => {
   const connected = mongoose.connection.readyState === 1;
+  const cloudinaryNames = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET'];
+  const cloudinaryConfigured = cloudinaryNames.every(name => Boolean(process.env[name]));
+  const cloudinaryPartial = cloudinaryNames.some(name => Boolean(process.env[name]));
+  const missingConfiguration = [
+    ...(!process.env.JWT_SECRET ? ['JWT_SECRET'] : []),
+    ...((process.env.VERCEL || cloudinaryPartial) && !cloudinaryConfigured ? cloudinaryNames.filter(name => !process.env[name]) : [])
+  ];
+  const healthy = connected && missingConfiguration.length === 0;
+  const message = !connected
+    ? 'MongoDB is not connected. Start MongoDB or check MONGODB_URI in server/.env.'
+    : missingConfiguration.length
+      ? `Production configuration is missing: ${missingConfiguration.join(', ')}.`
+      : undefined;
 
-  res.status(connected ? 200 : 503).json({
-    ok: connected,
+  res.status(healthy ? 200 : 503).json({
+    ok: healthy,
+    app: 'ok',
     database: connected ? 'connected' : 'disconnected',
-    message: connected
-      ? undefined
-      : 'MongoDB is not connected. Start MongoDB or check MONGODB_URI in server/.env.'
+    imageStorage: cloudinaryConfigured ? 'cloudinary' : (process.env.VERCEL || cloudinaryPartial) ? 'misconfigured' : 'mongodb',
+    ...(missingConfiguration.length ? { missingConfiguration } : {}),
+    ...(message ? { message } : {})
   });
 };

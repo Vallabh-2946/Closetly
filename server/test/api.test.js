@@ -37,7 +37,7 @@ test('registration, login, protected access, and duplicate validation', async ()
 test('clothing upload, update, filtering, deletion, and account isolation', async () => {
   const first = await register('First User', 'first@example.test');
   const second = await register('Second User', 'second@example.test');
-  const photo = Buffer.from('closetly-test-image-bytes');
+  const photo = Buffer.from('ffd8ff', 'hex');
   const created = await request(app).post('/api/clothing').set('Authorization', `Bearer ${first.token}`)
     .field('name', 'Blue Oxford').field('category', 'Shirts').field('colour', 'Blue').field('season', 'Spring')
     .attach('image', photo, { filename: 'blue-oxford.jpg', contentType: 'image/jpeg' });
@@ -53,6 +53,10 @@ test('clothing upload, update, filtering, deletion, and account isolation', asyn
   assert.equal(edited.body.name, 'Blue Oxford Shirt');
   assert.equal((await request(app).get('/api/clothing?category=Shirts&season=Spring&search=Oxford').set('Authorization', `Bearer ${first.token}`)).body.length, 1);
   assert.equal((await request(app).get('/api/clothing?search=does-not-match').set('Authorization', `Bearer ${first.token}`)).body.length, 0);
+  const invalidPhoto = await request(app).post('/api/clothing').set('Authorization', `Bearer ${first.token}`)
+    .field('name', 'Invalid photo').field('category', 'Other')
+    .attach('image', Buffer.from('not an image'), { filename: 'fake.jpg', contentType: 'image/jpeg' });
+  assert.equal(invalidPhoto.status, 400);
   assert.equal((await request(app).patch(`/api/clothing/${created.body._id}`).set('Authorization', `Bearer ${second.token}`).send({ name: 'Takeover' })).status, 404);
   assert.equal((await request(app).delete(`/api/clothing/${created.body._id}`).set('Authorization', `Bearer ${first.token}`)).status, 200);
   assert.equal((await request(app).get('/api/clothing').set('Authorization', `Bearer ${first.token}`)).body.length, 0);
@@ -68,6 +72,10 @@ test('outfit favourites, plans, date validation, and cascade cleanup', async () 
   assert.equal((await request(app).put('/api/plans/2025-02-29').set('Authorization', `Bearer ${first.token}`).send({ outfitId: outfit.body._id })).status, 400);
   assert.equal((await request(app).put('/api/plans/2026-12-09').set('Authorization', `Bearer ${second.token}`).send({ outfitId: outfit.body._id })).status, 404);
   assert.equal((await request(app).put('/api/plans/2026-12-09').set('Authorization', `Bearer ${first.token}`).send({ outfitId: outfit.body._id })).status, 200);
+  const worn = await request(app).post(`/api/outfits/${outfit.body._id}/wear`).set('Authorization', `Bearer ${first.token}`);
+  assert.equal(worn.status, 200);
+  assert.equal(worn.body.itemsUpdated, 1);
+  assert.equal((await request(app).get('/api/clothing').set('Authorization', `Bearer ${first.token}`)).body[0].wearCount, 1);
   assert.equal((await request(app).get('/api/plans?from=2026-12-08&to=2026-12-14').set('Authorization', `Bearer ${first.token}`)).body.length, 1);
   assert.equal((await request(app).get('/api/plans?from=bad-date&to=2026-12-14').set('Authorization', `Bearer ${first.token}`)).status, 400);
   assert.equal((await request(app).delete(`/api/outfits/${outfit.body._id}`).set('Authorization', `Bearer ${first.token}`)).status, 200);

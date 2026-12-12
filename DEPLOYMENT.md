@@ -1,49 +1,99 @@
-# Deploy Closetly without Git
+# Deploy Closetly to Render
 
-The project can be deployed from the local folders with the Railway and Vercel CLIs. GitHub is not required. You will need accounts with Railway, Vercel, and MongoDB Atlas, plus a reachable Atlas database. Deploying sends the application source to those hosting providers. The Settings screen and project report contain student and guide information, so review that information before deploying publicly.
+The [render.yaml](render.yaml) Blueprint deploys two services from this repository:
 
-## 1. Create the MongoDB database
+- `closetly-api`: Node/Express API from `server`
+- `closetly-client`: static React/Vite site from `client`
 
-Create a MongoDB Atlas cluster and database user. In Atlas Network Access, allow the API host to connect. Copy the application connection string and replace its username, password, and database name. Keep the URI private.
+The default public URLs are `https://closetly-api.onrender.com` and `https://closetly-client.onrender.com`. If Render assigns different URLs, update `CLIENT_URL` on the API and `VITE_API_URL` on the client to match.
 
-## 2. Deploy the API to Railway
+## Requirements
 
-Install the [Railway CLI](https://docs.railway.com/cli), sign in with `railway login`, and create a Railway project in the dashboard or run `railway init` from the project folder. Then upload the local server folder (no Git remote is involved):
+- A GitHub repository connected to Render.
+- A MongoDB Atlas database.
+- A Cloudinary account for durable image uploads.
 
-```powershell
-railway up .\server --path-as-root
-```
+## 1. Check and push the project
 
-In the Railway service settings, set the start command to `npm start` if it is not detected automatically. Add these service variables in Railway's dashboard:
-
-| Variable | Value |
-| --- | --- |
-| `MONGODB_URI` | Atlas application connection string |
-| `JWT_SECRET` | A long random secret; generate a unique production value |
-| `CLIENT_URL` | Exact deployed Vercel origin, such as `https://closetly-yourname.vercel.app` |
-
-The API stores uploaded photos in MongoDB documents, so uploads survive restarts without a host filesystem volume. Review Atlas storage limits before adding many large photos.
-
-Generate a public domain from the Railway service settings (or `railway domain`). When the service is live, confirm `https://<api-host>/api/health` returns `{"ok":true,"database":"connected"}`.
-
-## 3. Deploy the client to Vercel
-
-Install the [Vercel CLI](https://vercel.com/docs/projects/deploy-from-cli), sign in using `vercel login`, then deploy the local client folder:
+Run these commands from the repository root in PowerShell:
 
 ```powershell
-vercel .\client
+npm ci --prefix server
+npm ci --prefix client
+npm test
+npm run build
+git status --short
 ```
 
-When prompted, select or create a Vercel project. Set the Vite build command to `npm run build`, the output directory to `dist`, and set this build environment variable in the Vercel project settings:
+Commit and push the project changes to the branch you plan to deploy. Review the staged files before committing:
 
-| Variable | Value |
-| --- | --- |
-| `VITE_API_URL` | `https://<api-host>/api` |
+```powershell
+git add -A
+git diff --cached --stat
+git commit -m "Prepare Closetly for Render deployment"
+git push origin (git branch --show-current)
+```
 
-After the preview works, publish with `vercel .\client --prod`. Set the final Vercel origin as Railway's `CLIENT_URL` and redeploy the API. The browser must use HTTPS for both services.
+Review the staged files before committing and keep secrets and unrelated files out of the commit. If you plan to deploy another branch, check it with `git branch --show-current` before pushing. If you have the Render CLI installed (v2.7+), you can also run `render blueprints validate render.yaml`.
 
-## 4. Verify the deployed app
+## 2. Prepare MongoDB Atlas
 
-Create a fresh account with a unique test email. Add a clothing item and photo, edit it, favourite it, build an outfit, assign it to a day, and verify the dashboard counts. Confirm a second account sees no first-account records. Use the full checklist in `TESTING_CHECKLIST.md`; capture screenshots and record the live URLs for the evaluation.
+Create a database user with read/write access to the `closetly` database. Add the outbound IP ranges shown in your Render API service's settings to Atlas **Network Access**. For a quick evaluation deployment, Atlas can allow connections from anywhere (`0.0.0.0/0`), but restrict access where possible.
 
-Do not put Atlas credentials, JWT secrets, or account passwords in project files or paste them into chat. Use the hosting providers' secret environment-variable settings. For future updates, run `railway up .\server --path-as-root` and `vercel .\client --prod` again from this local project.
+Copy the Atlas SRV connection string and use the `closetly` database, for example:
+
+```text
+mongodb+srv://<database-user>:<url-encoded-password>@<cluster-host>/closetly?retryWrites=true&w=majority
+```
+
+URL-encode special characters in the database password. Never use your production database for tests: the API integration tests clear and drop the configured test database, which must end in `_test`.
+
+## 3. Create the Render Blueprint
+
+1. Sign in to the [Render Dashboard](https://dashboard.render.com/).
+2. Select **New +** → **Blueprint**.
+3. Connect the GitHub repository and select the branch you pushed.
+4. Confirm Render detects the root `render.yaml` and creates both services.
+5. Enter the Atlas connection string for `MONGODB_URI`.
+6. Enter the Cloudinary cloud name, API key, and API secret when prompted. Keep these values in Render; do not add them to source files.
+7. Leave `JWT_SECRET` generated by Render.
+8. Apply the Blueprint and wait for both deploys to finish.
+
+The Blueprint uses `npm ci` and `npm start` for the API, and `npm ci && npm run build` for the static client. It also configures the API health check and an SPA fallback for the client. Render provides the API's `PORT`; do not set a fixed port.
+
+If any public URL differs from the defaults above, set:
+
+| Service | Variable | Value |
+| --- | --- | --- |
+| API | `CLIENT_URL` | Exact client origin, e.g. `https://closetly-client.onrender.com` |
+| Client | `VITE_API_URL` | API URL ending in `/api`, e.g. `https://closetly-api.onrender.com/api` |
+
+`VITE_API_URL` is used at client build time, so redeploy the client after changing it. The API's `CLIENT_URL` must be the origin only: no `/api` path or trailing slash.
+
+## 4. Verify the deployment
+
+Check the API health endpoint in PowerShell:
+
+```powershell
+Invoke-RestMethod https://closetly-api.onrender.com/api/health
+```
+
+A healthy response has `ok: true`, `database: "connected"`, and `imageStorage: "cloudinary"`. Then open `https://closetly-client.onrender.com`, create a fresh account, and test sign-in, wardrobe create/edit/delete, image upload, outfit creation, favourites, wear tracking, and weekly planning. Confirm uploaded images use `https://res.cloudinary.com/` URLs and that a second account cannot see the first account's records.
+
+Render's free web services may sleep when idle; the first request after inactivity can take longer. A health check with a disconnected database is not a successful deployment: inspect the Atlas URI, database user permissions, and Atlas network access.
+
+## Environment variables
+
+| Service | Variable | Purpose |
+| --- | --- | --- |
+| API | `MONGODB_URI` | Atlas connection string |
+| API | `JWT_SECRET` | Render-generated signing secret |
+| API | `CLIENT_URL` | Exact deployed frontend origin allowed by CORS |
+| API | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
+| API | `CLOUDINARY_API_KEY` | Cloudinary API key |
+| API | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| Client | `VITE_API_URL` | Deployed API URL ending in `/api` |
+
+Cloudinary delivery URLs are publicly addressable. Do not upload private, identifying, or sensitive photos.
+
+For local development see [README.md](README.md). For routes and payloads see [API_DOCUMENTATION.md](API_DOCUMENTATION.md). For test evidence see [TESTING.md](TESTING.md).

@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { LayoutDashboard, Shirt, Sparkles, CalendarDays, Heart, Settings, LogOut, Plus, Search, SlidersHorizontal, Menu, X, ChevronLeft, ChevronRight, MoreHorizontal, Pencil, Trash2, LoaderCircle, Upload, ArrowUpRight, Sun, CloudSun, Snowflake, Cloud, Check, Shirt as ShirtIcon, CircleUserRound } from 'lucide-react';
 import './styles.css';
 
-const API = import.meta.env.VITE_API_URL || '/api';
+const API = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? 'https://closetly-wznh.vercel.app/api' : '/api');
 const CATEGORIES = ['Shirts','T-shirts','Trousers','Jeans','Jackets','Hoodies','Shoes','Accessories','Other'];
 const SEASONS = ['Spring','Summer','Autumn','Winter','All season'];
 const OCCASIONS = ['Casual','College','Party','Formal','Travel'];
